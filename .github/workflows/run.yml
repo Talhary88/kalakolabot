@@ -1,0 +1,47 @@
+name: run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 310
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decrypt and execute
+        env:
+          SOURCE_KEY: ${{ secrets.SOURCE_KEY }}
+          CREDS_JSON: ${{ secrets.CREDS_JSON }}
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PAGESPEED_API_KEY: ${{ secrets.PAGESPEED_API_KEY }}
+          SAFE_BROWSING_API_KEY: ${{ secrets.SAFE_BROWSING_API_KEY }}
+          SSLLABS_EMAIL: ${{ secrets.SSLLABS_EMAIL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_FILE: run.yml
+        run: |
+          set -euo pipefail
+          if [ -z "${SOURCE_KEY:-}" ]; then
+            echo "::error::SOURCE_KEY secret is not set. Add it in repo Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          echo "::add-mask::$SOURCE_KEY"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -md sha256 -salt \
+            -in source.enc -out /tmp/source.tar.gz -pass env:SOURCE_KEY
+          mkdir -p app
+          tar -xzf /tmp/source.tar.gz -C app
+          rm -f /tmp/source.tar.gz
+          cd app
+          chmod +x ci/run.sh
+          bash ci/run.sh
