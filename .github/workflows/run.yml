@@ -4,25 +4,45 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Watchdog: each run starts its own successor near the 5h limit; this only revives the
+  # service if that chain breaks. A tick that finds a run already active exits in seconds.
   schedule:
-    - cron: "0 */5 * * *"
+    - cron: "*/20 * * * *"
 
 permissions:
   contents: read
+  actions: write   # lets GITHUB_TOKEN list, cancel and dispatch runs of this workflow
 
 jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 310
     steps:
+      - name: Watchdog check
+        id: guard
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          active=$(gh api "repos/${{ github.repository }}/actions/workflows/run.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.status != "completed" and .id != ${{ github.run_id }})] | length')
+          if [ "$active" -gt 0 ]; then
+            echo "A run is already active; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No active run: starting the service."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
 
       - name: Decrypt and execute
+        if: steps.guard.outputs.skip != 'true'
         env:
           SOURCE_KEY: ${{ secrets.SOURCE_KEY }}
           CREDS_JSON: ${{ secrets.CREDS_JSON }}
           ENV_FILE: ${{ secrets.ENV_FILE }}
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_ACTIONS_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GH_REF_NAME: ${{ github.ref_name }}
           GH_RUN_ID: ${{ github.run_id }}
